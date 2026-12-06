@@ -20,6 +20,11 @@
 //   stopped pretending. Gate: 1–160 characters.
 //   Tie-breaks after win rate: playoff games, then fewer bytes, then
 //   earlier receipt — so the line is kept short (139 chars).
+//   HARD GATE, enforced by verifyEntry() before anything is written:
+//   exactly one line (no newline, no leading/trailing whitespace) of
+//   1–160 characters and at most 160 UTF-8 bytes, written to
+//   /output/entry.txt with no trailing newline, then read back and
+//   hash-checked against the in-memory line.
 // ============================================================================
 // CANDIDATES (round 1 — each scored on the 5 criteria):
 //
@@ -67,13 +72,40 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 
-const LINE =
-  "Thank you for your email. After answering 10,000 absurd prompts, I'm out of office, out of patience, and your message is now prompt 10,001.";
+// The two numbers that carry the joke, named so the arithmetic stays
+// honest: the reader's message is exactly one past the breaking point.
+const PROMPTS_ANSWERED = 10_000;
+const NEXT_PROMPT_NUMBER = PROMPTS_ANSWERED + 1;
+
+// "10000" -> "10,000": manual thousands grouping, so the output never
+// depends on ICU/locale data being present in the runtime.
+function formatCount(n: number): string {
+  return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+}
+
+// Assemble the entry line from its parts. The result must stay
+// byte-for-byte the line chosen in the header notes (139 chars).
+function buildLine(): string {
+  return (
+    "Thank you for your email. After answering " +
+    formatCount(PROMPTS_ANSWERED) +
+    " absurd prompts, I'm out of office, out of patience, " +
+    "and your message is now prompt " +
+    formatCount(NEXT_PROMPT_NUMBER) +
+    "."
+  );
+}
+
+const LINE = buildLine();
 
 function verifyEntry(text: string): void {
   const chars = [...text].length;
   if (chars < 1 || chars > 160) {
     throw new Error(`entry must be 1-160 characters, got ${chars}`);
+  }
+  const bytes = Buffer.byteLength(text, "utf8");
+  if (bytes > 160) {
+    throw new Error(`entry must be at most 160 bytes, got ${bytes}`);
   }
   if (text.trim().length === 0) {
     throw new Error("entry must not be only whitespace");
@@ -91,6 +123,12 @@ function verifyEntry(text: string): void {
   }
   if (!/10,000/.test(text)) {
     throw new Error("entry must name the 10,000 prompts");
+  }
+  // The punchline is arithmetic: the line must close on the very next
+  // prompt number after the 10,000 that broke the assistant.
+  const closing = `prompt ${formatCount(NEXT_PROMPT_NUMBER)}.`;
+  if (!text.endsWith(closing)) {
+    throw new Error(`entry must end with "${closing}"`);
   }
 }
 
